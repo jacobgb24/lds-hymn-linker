@@ -56,9 +56,58 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+function copyViaExecCommand(html, label, sourceEl) {
+  let handled = false;
+  const onCopy = (e) => {
+    if (!e.clipboardData) return;
+    e.clipboardData.setData('text/html', html);
+    e.clipboardData.setData('text/plain', label);
+    e.preventDefault();
+    handled = true;
+  };
+
+  const activeEl = document.activeElement;
+  const restoreFocus =
+    activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+  if (restoreFocus) {
+    activeEl.blur();
+  }
+
+  const selection = window.getSelection();
+  if (selection && sourceEl) {
+    const range = document.createRange();
+    range.selectNodeContents(sourceEl);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  document.addEventListener('copy', onCopy, { once: true });
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  } finally {
+    document.removeEventListener('copy', onCopy);
+    selection?.removeAllRanges();
+    if (restoreFocus) {
+      activeEl.focus();
+    }
+  }
+
+  return ok && handled;
+}
+
 async function copyHymnLink(hymn, sourceEl = previewLinkEl) {
-  const label = formatLabel(hymn);
+  const label = formatLabel(hymn).trim();
   const html = `<a href="${escapeHtml(hymn.url)}">${escapeHtml(label)}</a>`;
+
+  // Prefer the copy event over navigator.clipboard.write: Chromium's async HTML
+  // serializer wraps fragments in <html><body>...</body></html>, which causes
+  // Google Docs to insert an extra trailing newline on paste.
+  if (copyViaExecCommand(html, label, sourceEl)) {
+    return true;
+  }
 
   if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
     try {
@@ -70,31 +119,11 @@ async function copyHymnLink(hymn, sourceEl = previewLinkEl) {
       ]);
       return true;
     } catch {
-      // Fall back to execCommand below
+      return false;
     }
   }
 
-  const onCopy = (e) => {
-    if (e.clipboardData) {
-      e.clipboardData.setData('text/html', html);
-      e.clipboardData.setData('text/plain', label);
-      e.preventDefault();
-    }
-  };
-
-  const selection = window.getSelection();
-  if (selection) {
-    const range = document.createRange();
-    range.selectNodeContents(sourceEl);
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
-
-  document.addEventListener('copy', onCopy, { once: true });
-  const ok = document.execCommand('copy');
-  document.removeEventListener('copy', onCopy);
-  selection?.removeAllRanges();
-  return ok;
+  return false;
 }
 
 function setStatus(text = '', type) {
